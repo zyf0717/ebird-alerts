@@ -28,14 +28,15 @@ def prepared(*alerts, photos=None, durations=None):
     return species
 
 
-def test_telegram_renders_html_with_duration_and_observer_links():
+def test_telegram_renders_html_with_species_and_observer_links():
     (payload, slots), = telegram_notifier.render(prepared(
         sighting(), sighting("S2", location="Park"), durations={"S1": 27},
     ))
     assert slots == ()
     assert payload == {
         "text": (
-            "🐦 <b>Straw-headed Bulbul</b> (2)\n📍 Locations: Lake, Park\n"
+            '🐦 <b><a href="https://ebird.org/species/sthbul1">Straw-headed Bulbul</a></b> (2)\n'
+            "📍 Locations: Lake, Park\n"
             '📅 Feb 19 | 07:02–07:29 | <a href="https://ebird.org/checklist/S1">Alice</a> | 📷\n'
             '📅 Feb 19 | 07:02 | <a href="https://ebird.org/checklist/S2">Alice</a> | 📷'
         ),
@@ -45,17 +46,30 @@ def test_telegram_renders_html_with_duration_and_observer_links():
 
 
 def test_discord_escapes_display_text_and_disables_mentions_and_previews():
-    obs = sighting(species="*Bird*", location="[#pond] @everyone\n<@123>")
+    obs = sighting(species="[*Bird*]", location="[#pond] @everyone\n<@123>")
     obs["userDisplayName"] = "Alice [Birder]"
     (payload, _), = discord_notifier.render(prepared(obs))
     assert payload == {
         "content": (
-            "🐦 **\\*Bird\\*** (2)\n📍 \\[\\#pond\\] @everyone \\<@123\\>\n"
+            "🐦 **[\\[\\*Bird\\*\\]](https://ebird.org/species/sthbul1)** (2)\n"
+            "📍 \\[\\#pond\\] @everyone \\<@123\\>\n"
             "Feb 19 · 07:02 · [Alice \\[Birder\\]](https://ebird.org/checklist/S1) · 📷"
         ),
         "allowed_mentions": {"parse": []},
         "flags": 4,
     }
+
+
+def test_same_common_name_links_each_taxon_to_its_own_page():
+    batch = prepared(sighting(), {**sighting("S2", location="Park"), "speciesCode": "other"})
+    (telegram, _), = telegram_notifier.render(batch)
+    (discord, _), = discord_notifier.render(batch)
+    for message in (telegram["text"], discord["content"]):
+        lake, park = message.split("\n\n")
+        assert "https://ebird.org/species/sthbul1" in lake.splitlines()[0]
+        assert "https://ebird.org/species/other" in park.splitlines()[0]
+        assert lake.splitlines()[1] == "📍 Lake"
+        assert park.splitlines()[1] == "📍 Park"
 
 
 @pytest.mark.parametrize(
@@ -84,7 +98,7 @@ def test_discord_splits_between_observations_and_compacts_oversized_display_text
     messages = [payload["content"] for payload, _ in discord_notifier.render(prepared(*sightings))]
     assert len(messages) >= 3
     assert all(len(message.encode("utf-16-le")) // 2 <= 2000 for message in messages)
-    assert all(message.startswith("🐦 **鳥📷**") for message in messages)
+    assert all(message.startswith("🐦 **[鳥📷](https://ebird.org/species/sthbul1)**") for message in messages)
     assert "…" in "\n".join(messages)
     assert [
         f"checklist/{obs['subId']})"
@@ -96,7 +110,7 @@ def test_discord_splits_between_observations_and_compacts_oversized_display_text
 
 def test_telegram_uses_safe_html_and_splits_large_species():
     sightings = [
-        sighting(f"S{i}", species="*Bird*", location="A<&" * 720 + str(i))
+        sighting(f"S{i}", species="Bird <&>", location="A<&" * 720 + str(i))
         for i in range(3)
     ]
     messages = telegram_notifier.render(prepared(*sightings))
@@ -105,8 +119,8 @@ def test_telegram_uses_safe_html_and_splits_large_species():
         assert payload["parse_mode"] == "HTML"
         visible = unescape(re.sub(r"<[^>]+>", "", payload["text"]))
         assert len(visible.encode("utf-16-le")) // 2 <= 4096
-        assert "<b>*Bird*</b>" in payload["text"]
-        assert "&lt;&amp;" in payload["text"]
+        assert '<b><a href="https://ebird.org/species/sthbul1">Bird &lt;&amp;&gt;</a></b>' in payload["text"]
+        assert "\n📍 A&lt;&amp;" in payload["text"]
         assert f'<a href="https://ebird.org/checklist/S{i}">Alice</a>' in payload["text"]
 
 
@@ -119,7 +133,7 @@ def test_telegram_rolls_end_time_forward_and_formats_count_range():
     early = {**sighting(), "obsDt": "2026-02-19 23:45", "howMany": 1}
     late = {**sighting("S2"), "obsDt": "unknown time", "howMany": 4}
     (payload, _), = telegram_notifier.render(prepared(early, late, durations={"S1": 30}, photos=set()))
-    assert "<b>Straw-headed Bulbul</b> (1–4)" in payload["text"]
+    assert "Straw-headed Bulbul</a></b> (1–4)" in payload["text"]
     assert "Feb 19 | 23:45–00:15" in payload["text"]
     assert "unknown time" in payload["text"]
     assert "📷" not in payload["text"]
