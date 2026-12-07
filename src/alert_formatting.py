@@ -1,9 +1,11 @@
 """Render sighting batches into independently valid message chunks."""
 
 import re
+from collections import defaultdict
 from datetime import datetime, timedelta
 from html import escape
 from typing import NamedTuple
+from urllib.parse import quote
 
 from .fetch_checklists import CHECKLIST_BASE_URL, CHECKLIST_ID
 
@@ -51,16 +53,21 @@ def _line(discord, text, visible):
     return Line(text, _length(text if discord else visible))
 
 
-def _title(alert, discord, compact=False):
-    name = _text(alert["comName"], compact)
-    bold = f"**{_escape_discord(name)}**" if discord else f"<b>{escape(name)}</b>"
+def _title(name, observations, discord, compact=False):
+    name = _text(name, compact)
+    code = quote(observations[0]["speciesCode"], safe="")
+    url = f"https://ebird.org/species/{code}"
+    if discord:
+        linked_name = f"**[{_escape_discord(name)}]({url})**"
+    else:
+        linked_name = f'<b><a href="{url}">{escape(name)}</a></b>'
 
-    counts = [obs["howMany"] for obs in alert["observations"] if obs["howMany"] is not None]
+    counts = [obs["howMany"] for obs in observations if obs["howMany"] is not None]
     count = ""
     if counts and max(counts) > 1:
         lo, hi = min(counts), max(counts)
         count = f" ({lo}–{hi})" if lo != hi else f" ({lo})"
-    return _line(discord, f"🐦 {bold}{count}", f"🐦 {name}{count}")
+    return _line(discord, f"🐦 {linked_name}{count}", f"🐦 {name}{count}")
 
 
 def _location(text, discord):
@@ -130,11 +137,21 @@ def _split_comment(comment, budget):
         yield _comment_line("".join(parts))
 
 
-def _species_blocks(alert, discord, media_emoji, limit):
-    title = _title(alert, discord)
-    locations = [_text(location) for location in alert["locations"]]
+def _taxon_groups(species):
+    # Prepared batches group observations by common name, which can span taxa.
+    for alert in species:
+        grouped = defaultdict(list)
+        for obs in alert["observations"]:
+            grouped[obs["speciesCode"]].append(obs)
+        for observations in grouped.values():
+            yield alert["comName"], observations
+
+
+def _species_blocks(name, observations, discord, media_emoji, limit):
+    title = _title(name, observations, discord)
+    unique_locations = dict.fromkeys(obs["locName"] for obs in observations)
+    locations = [_text(location) for location in unique_locations]
     location_summary = locations[0] if len(locations) == 1 else "Locations: " + ", ".join(locations)
-    observations = alert["observations"]
     details = []
     for obs in observations:
         comment = _text(obs.get("comment")).strip() if discord else ""
@@ -151,7 +168,7 @@ def _species_blocks(alert, discord, media_emoji, limit):
         return
 
     # Use each observation's location when the full species block cannot fit.
-    compact_title = _title(alert, discord, compact=True)
+    compact_title = _title(name, observations, discord, compact=True)
     block = [title]
     size = title.size
     for obs, (lines, comment) in zip(observations, details):
@@ -191,8 +208,8 @@ def render_message_chunks(species, *, discord=False, media_emoji=CAMERA_EMOJI):
     chunks = []
     lines = []
     size = 0
-    for alert in species:
-        for block in _species_blocks(alert, discord, media_emoji, limit):
+    for name, observations in _taxon_groups(species):
+        for block in _species_blocks(name, observations, discord, media_emoji, limit):
             block_size = _lines_size(block)
             if lines and size + 2 + block_size > limit:
                 chunks.append(_message_chunk(lines))
