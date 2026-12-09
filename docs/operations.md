@@ -71,6 +71,6 @@ When a photo is confirmed, the app edits the original message to add `:togger:` 
 
 ## Species ID corrections
 
-When eBird reports a different species for the same observation ID on a checklist, the app sends a new alert headed with the corrected species and `(ID correction)`. It adds an *ID corrected to* line with the corrected species link to earlier alerts for the sighting. For grouped alerts, the line appears beside the affected observation.
+When eBird reports a different species for the same observation ID on a checklist, the app includes the corrected species in the next alert batch with `(ID correction)` in its heading. It adds an *ID corrected to* line with the corrected species link to earlier alerts for the sighting. For grouped alerts, the line appears beside the affected observation.
 
 Temporary edit failures retry independently of the new alert. If an earlier message is gone or the destination rejects the edit permanently, the app skips that edit.

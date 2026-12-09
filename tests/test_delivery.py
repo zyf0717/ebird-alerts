@@ -183,12 +183,16 @@ def test_grouped_correction_preserves_other_rows_and_photo_edits(cron, monkeypat
     }))
     corrected = {**original, "speciesCode": "new", "comName": "Other Bird"}
     regular = {**corrected, "subId": "S3", "obsId": "OBS3"}
-    fetch.return_value = [corrected, regular, {**other, "hasRichMedia": True}]
+    rarer = {**sighting("S4", "rarer", species="Rarer Bird"), "obsId": "OBS4"}
+    monkeypatch.setattr("src.alert_processing.SPECIES_RARITY", {"Rarer Bird": 0.01, "Other Bird": 0.1})
+    fetch.return_value = [regular, corrected, rarer, {**other, "hasRichMedia": True}]
     post.reset_mock()
-    post.side_effect = [confirmed("discord", 20), confirmed("discord", 21)]
+    post.side_effect = [confirmed("discord", 20)]
     assert main.run(path) == 0
-    notice, new_sighting = [call.kwargs["json"]["content"] for call in post.call_args_list]
-    messages["20"] = notice
+    post.assert_called_once()
+    messages["20"] = post.call_args.kwargs["json"]["content"]
+    rare_sighting, new_sighting, notice = messages["20"].split("\n\n")
+    assert "checklist/S4" in rare_sighting
     assert notice.count("ID correction") == 1
     assert "checklist/S1" in notice and "checklist/S3" in new_sighting
     assert "ID correction" not in new_sighting

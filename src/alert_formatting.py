@@ -150,10 +150,7 @@ def _taxon_groups(species):
     for alert in species:
         grouped = defaultdict(list)
         for obs in alert["observations"]:
-            if obs.get("idCorrection"):
-                yield alert["comName"], [obs]
-            else:
-                grouped[obs["speciesCode"]].append(obs)
+            grouped[obs["speciesCode"], bool(obs.get("idCorrection"))].append(obs)
         for observations in grouped.values():
             yield alert["comName"], observations
 
@@ -220,15 +217,7 @@ def render_message_chunks(species, *, discord=False, media_emoji=CAMERA_EMOJI):
     lines = []
     size = 0
     for name, observations in _taxon_groups(species):
-        blocks = _species_blocks(name, observations, discord, media_emoji, limit)
-        if observations[0].get("idCorrection"):
-            if lines:
-                chunks.append(_message_chunk(lines))
-                lines = []
-                size = 0
-            chunks.extend(_message_chunk(block) for block in blocks)
-            continue
-        for block in blocks:
+        for block in _species_blocks(name, observations, discord, media_emoji, limit):
             block_size = _lines_size(block)
             if lines and size + 2 + block_size > limit:
                 chunks.append(_message_chunk(lines))
