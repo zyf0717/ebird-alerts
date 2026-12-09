@@ -7,6 +7,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .photo_store import PHOTO_SCHEMA, record_initial_photos, save_slots, watch_sightings
+from .species_corrections import CORRECTION_SCHEMA
 
 DB_PATH = Path("data/ebird_alerts.db")
 
@@ -67,7 +68,7 @@ def initialize_schema(db):
             message_id TEXT,
             PRIMARY KEY (job_id, position)
         );
-    """ + PHOTO_SCHEMA)
+    """ + PHOTO_SCHEMA + CORRECTION_SCHEMA)
 
 
 def enqueue(db, observations, destinations):
@@ -79,6 +80,15 @@ def enqueue(db, observations, destinations):
         (
             (batch_id, position, obs["subId"], obs["speciesCode"])
             for position, obs in enumerate(observations)
+        ),
+    )
+    db.executemany(
+        "INSERT INTO species_corrections VALUES (?, ?, ?, ?)",
+        (
+            (batch_id, position, obs["obsId"], json.dumps({
+                key: obs.get(key) for key in ("comName", "locName", "obsDt", "howMany", "userDisplayName")
+            }))
+            for position, obs in enumerate(observations) if obs.get("idCorrection")
         ),
     )
     db.executemany(
@@ -95,15 +105,21 @@ def pending_jobs(db):
 
 
 def batch_observations(db, batch_id):
-    return [
-        dict(row)
-        for row in db.execute("""
+    observations = []
+    for row in db.execute("""
             SELECT a.comName, a.locName, a.obsDt, a.howMany,
-                   a.subId, a.speciesCode, a.obsId, a.userDisplayName
+                   a.subId, a.speciesCode, COALESCE(k.obs_id, a.obsId) AS obsId, a.userDisplayName,
+                   k.observation AS correction
             FROM delivery_observations o JOIN alerts a USING (subId, speciesCode)
+            LEFT JOIN species_corrections k USING (batch_id, position)
             WHERE o.batch_id = ? ORDER BY o.position
-        """, (batch_id,))
-    ]
+        """, (batch_id,)):
+        obs = dict(row)
+        correction = obs.pop("correction")
+        if correction is not None:
+            obs.update(json.loads(correction), idCorrection=True)
+        observations.append(obs)
+    return observations
 
 
 def get_prepared(db, batch_id):

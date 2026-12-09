@@ -73,7 +73,155 @@ def cron(tmp_path, monkeypatch):
     now = Mock(return_value=1000)
     monkeypatch.setattr("src.delivery.time", Mock(time=now))
     monkeypatch.setattr("src.photo_updates.time", Mock(time=now))
+    monkeypatch.setattr("src.species_corrections.time", Mock(time=now))
     return db_path, fetch, checklists, post, now
+
+
+@pytest.mark.parametrize("transport", ["discord", "telegram"])
+@pytest.mark.parametrize("edit_status", [200, 404, 429])
+def test_species_correction_notifies_and_edits_original(cron, monkeypatch, transport, edit_status):
+    path, fetch, checklists, post, now = cron
+    discord = transport == "discord"
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN" if discord else "DISCORD_WEBHOOK_URL")
+    if discord:
+        monkeypatch.delenv("TELEGRAM_CHAT_ID")
+    original = {
+        **sighting(code="yebwar3", species="Yellow-browed Warbler", location="Dairy Farm"),
+        "obsId": "OBS1", "howMany": 1,
+    }
+    corrected = {**original, "speciesCode": "yebwar1", "comName": "Yellow-bellied Warbler"}
+    checklists.return_value = {"S1": {"durationHrs": 2, "obs": [
+        {"obsId": "OBS1", "speciesCode": row["speciesCode"],
+         "comments": "Attached the photos", "mediaCounts": {"P": 1}}
+        for row in (original, corrected)
+    ]}}
+    fetch.return_value = [original]
+    post.side_effect = [confirmed(transport, 10)]
+    assert main.run(path) == 0
+    text_key = "content" if discord else "text"
+    original_text = post.call_args.kwargs["json"][text_key]
+
+    first_edit = response(404, {}) if edit_status == 404 else (
+        response(429, {}, "10") if edit_status == 429 else confirmed(transport, 10)
+    )
+    if discord:
+        get = Mock(return_value=(
+            first_edit if edit_status == 404 else response(200, {"id": "10", "content": original_text})
+        ))
+
+        def edit_message(url, *, json, **_):
+            if edit_status == 429 and patch.call_count == 1:
+                return first_edit
+            return response(200, {"id": "10", **json})
+
+        patch = Mock(side_effect=edit_message)
+        monkeypatch.setattr("src.delivery_http.requests.get", get)
+        monkeypatch.setattr("src.delivery_http.requests.patch", patch)
+        post.side_effect = [confirmed(transport, 20)]
+    else:
+        post.side_effect = [confirmed(transport, 20), first_edit, confirmed(transport, 10)]
+    post.reset_mock()
+
+    fetch.return_value = [corrected, corrected]
+    assert main.run(path) == (1 if edit_status == 429 else 0)
+    notice = post.call_args_list[0].kwargs["json"][text_key]
+    notice_title, notice_body = notice.split("\n", 1)
+    url = "https://ebird.org/species/yebwar1"
+    assert notice_title == (
+        f"🐦 **[Yellow-bellied Warbler]({url}) (ID correction)**" if discord
+        else f'🐦 <b><a href="{url}">Yellow-bellied Warbler</a> (ID correction)</b>'
+    )
+    assert notice_body == original_text.split("\n", 1)[1]
+
+    now.return_value += 10
+    assert main.run(path) == 0
+    if discord:
+        assert post.call_count == 1
+        assert get.call_count == (2 if edit_status == 429 else 1)
+        assert patch.call_count == {200: 1, 404: 0, 429: 2}[edit_status]
+        last_edit = patch.call_args
+    else:
+        assert post.call_count == (3 if edit_status == 429 else 2)
+        assert all(call.args[0].endswith("/editMessageText") for call in post.call_args_list[1:])
+        last_edit = post.call_args
+    if edit_status != 404:
+        title, note, body = last_edit.kwargs["json"][text_key].split("\n", 2)
+        assert "Yellow-browed Warbler" in title
+        assert ("~~" if discord else "<s>") in title
+        assert "ID corrected to " in note and "Yellow-bellied Warbler" in note
+        assert body == notice_body
+
+    assert main.run(path) == 0
+    assert [row["message_id"] for row in chunk_rows(path)] == ["10", "20"]
+
+
+def test_grouped_correction_preserves_other_rows_and_photo_edits(cron, monkeypatch):
+    path, fetch, checklists, post, _ = cron
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN")
+    monkeypatch.delenv("TELEGRAM_CHAT_ID")
+    original = {**sighting(), "obsId": "OBS1", "hasRichMedia": False}
+    other = {**original, "subId": "S2", "obsId": "OBS2", "userDisplayName": "Bob"}
+    fetch.return_value = [original, other]
+    post.side_effect = [confirmed("discord", 10)]
+    assert main.run(path) == 0
+    original_text = post.call_args.kwargs["json"]["content"]
+    messages = {"10": original_text}
+
+    def get(url, **_):
+        message_id = url.rsplit("/", 1)[1]
+        return response(200, {"id": message_id, "content": messages[message_id]})
+
+    def patch(url, *, json, **_):
+        message_id = url.rsplit("/", 1)[1]
+        messages[message_id] = json["content"]
+        return response(200, {"id": message_id, **json})
+
+    monkeypatch.setattr("src.delivery_http.requests.get", get)
+    monkeypatch.setattr("src.delivery_http.requests.patch", patch)
+    monkeypatch.setattr("src.photo_updates.fetch_checklists_async", AsyncMock(return_value={
+        "S2": {"obs": [{"obsId": "OBS2", "speciesCode": other["speciesCode"], "mediaCounts": {"P": 1}}]},
+    }))
+    corrected = {**original, "speciesCode": "new", "comName": "Other Bird"}
+    regular = {**corrected, "subId": "S3", "obsId": "OBS3"}
+    rarer = {**sighting("S4", "rarer", species="Rarer Bird"), "obsId": "OBS4"}
+    monkeypatch.setattr("src.alert_processing.SPECIES_RARITY", {"Rarer Bird": 0.01, "Other Bird": 0.1})
+    fetch.return_value = [regular, corrected, rarer, {**other, "hasRichMedia": True}]
+    post.reset_mock()
+    post.side_effect = [confirmed("discord", 20)]
+    assert main.run(path) == 0
+    post.assert_called_once()
+    messages["20"] = post.call_args.kwargs["json"]["content"]
+    rare_sighting, new_sighting, notice = messages["20"].split("\n\n")
+    assert "checklist/S4" in rare_sighting
+    assert notice.count("ID correction") == 1
+    assert "checklist/S1" in notice and "checklist/S3" in new_sighting
+    assert "ID correction" not in new_sighting
+    heading, location, alice, bob = original_text.splitlines()
+    assert messages["10"].splitlines() == [
+        heading, location, f"~~{alice}~~", "*ID corrected to [Other Bird](https://ebird.org/species/new)*",
+        bob + " · 📷",
+    ]
+
+    # A photo can be confirmed while the old row is struck through.
+    with delivery_database(path) as db, db:
+        db.execute("UPDATE photo_watch SET found = 1 WHERE subId = 'S1' AND speciesCode = 'sthbul1'")
+    fetch.return_value = [corrected, regular]
+    post.reset_mock()
+    assert main.run(path) == 0
+    post.assert_not_called()
+    assert messages["10"].splitlines()[2] == f"~~{alice} · 📷~~"
+
+    fetch.return_value = [{**original, "howMany": 4}, regular]
+    checklists.return_value = {"S1": {"obs": [
+        {"obsId": "OBS1", "speciesCode": original["speciesCode"], "mediaCounts": {"P": 1}},
+    ]}}
+    post.side_effect = [confirmed("discord", 30)]
+    assert main.run(path) == 0
+    assert "Straw-headed Bulbul](https://ebird.org/species/sthbul1) (ID correction)** (4)" in (
+        post.call_args.kwargs["json"]["content"]
+    )
+    assert messages["10"].splitlines() == [heading, location, alice + " · 📷", bob + " · 📷"]
+    assert "ID corrected to [Straw-headed Bulbul]" in messages["20"]
 
 
 def test_ingest_and_enqueue_roll_back_together(tmp_path):

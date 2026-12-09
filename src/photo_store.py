@@ -51,7 +51,7 @@ def _media_flag(sighting):
 
 def watch_sightings(db, sightings):
     db.executemany("""
-        INSERT INTO photo_watch (subId, speciesCode, last_media) VALUES (?, ?, ?)
+        INSERT OR IGNORE INTO photo_watch (subId, speciesCode, last_media) VALUES (?, ?, ?)
     """, (
         (row["subId"], row["speciesCode"], _media_flag(row))
         for row in sightings if CHECKLIST_ID.fullmatch(row["subId"])
@@ -140,16 +140,26 @@ def stage_photo_edits(db):
         WHERE w.found = 1 AND c.message_id IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM photo_edits e WHERE e.job_id = s.job_id AND e.position = s.position
         )
+        AND NOT EXISTS (
+            SELECT 1 FROM correction_edits e
+            WHERE e.job_id = s.job_id AND e.position = s.position AND e.retry_at IS NOT NULL
+        )
         ORDER BY s.job_id, s.position, s.line_index
     """).fetchall()
     with db:
         for (job_id, position), group in groupby(rows, key=lambda row: (row["job_id"], row["position"])):
             slots = list(group)
             payload = json.loads(slots[0]["payload"])
-            text_key = "content" if slots[0]["destination"] == "discord" else "text"
+            discord = slots[0]["destination"] == "discord"
+            text_key, strike_close = ("content", "~~") if discord else ("text", "</s>")
             lines = payload[text_key].split("\n")
             for slot in slots:
-                lines[slot["line_index"]] += slot["suffix"]
+                index = slot["line_index"]
+                line = lines[index]
+                if line.endswith(strike_close):
+                    lines[index] = line.removesuffix(strike_close) + slot["suffix"] + strike_close
+                else:
+                    lines[index] += slot["suffix"]
             payload[text_key] = "\n".join(lines)
             db.execute("""
                 INSERT INTO photo_edits (job_id, position, payload, line_indices) VALUES (?, ?, ?, ?)

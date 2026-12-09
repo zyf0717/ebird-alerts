@@ -53,21 +53,29 @@ def _line(discord, text, visible):
     return Line(text, _length(text if discord else visible))
 
 
+def species_link(name, code, discord):
+    url = f"https://ebird.org/species/{quote(code, safe='')}"
+    if discord:
+        return f"[{_escape_discord(name)}]({url})"
+    return f'<a href="{url}">{escape(name)}</a>'
+
+
 def _title(name, observations, discord, compact=False):
     name = _text(name, compact)
-    code = quote(observations[0]["speciesCode"], safe="")
-    url = f"https://ebird.org/species/{code}"
+    obs = observations[0]
+    suffix = " (ID correction)" if obs.get("idCorrection") else ""
+    label = species_link(name, obs["speciesCode"], discord) + suffix
     if discord:
-        linked_name = f"**[{_escape_discord(name)}]({url})**"
+        linked_name = f"**{label}**"
     else:
-        linked_name = f'<b><a href="{url}">{escape(name)}</a></b>'
+        linked_name = f"<b>{label}</b>"
 
     counts = [obs["howMany"] for obs in observations if obs["howMany"] is not None]
     count = ""
     if counts and max(counts) > 1:
         lo, hi = min(counts), max(counts)
         count = f" ({lo}–{hi})" if lo != hi else f" ({lo})"
-    return _line(discord, f"🐦 {linked_name}{count}", f"🐦 {name}{count}")
+    return _line(discord, f"🐦 {linked_name}{count}", f"🐦 {name}{suffix}{count}")
 
 
 def _location(text, discord):
@@ -142,7 +150,7 @@ def _taxon_groups(species):
     for alert in species:
         grouped = defaultdict(list)
         for obs in alert["observations"]:
-            grouped[obs["speciesCode"]].append(obs)
+            grouped[obs["speciesCode"], bool(obs.get("idCorrection"))].append(obs)
         for observations in grouped.values():
             yield alert["comName"], observations
 

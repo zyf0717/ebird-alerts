@@ -5,6 +5,7 @@ import pytest
 
 from src import discord_notifier, telegram_notifier
 from src.alert_processing import consolidate_alerts
+from src.species_corrections import _correction_payload
 
 
 def sighting(sub_id="S1", *, species="Straw-headed Bulbul", location="Lake"):
@@ -70,6 +71,20 @@ def test_same_common_name_links_each_taxon_to_its_own_page():
         assert "https://ebird.org/species/other" in park.splitlines()[0]
         assert lake.splitlines()[1] == "📍 Lake"
         assert park.splitlines()[1] == "📍 Park"
+
+
+def test_telegram_correction_strikes_only_the_affected_observation():
+    (payload, _), = telegram_notifier.render(prepared(sighting(), sighting("S2")))
+    corrected, _ = _correction_payload(payload, {
+        "destination": "telegram", "subId": "S1", "old_species": "sthbul1",
+        "old_name": "Straw-headed Bulbul", "speciesCode": "other", "comName": "Other Bird",
+    })
+    heading, location, affected, other = payload["text"].splitlines()
+    assert corrected["text"].splitlines() == [
+        heading, location, f"<s>{affected}</s>",
+        '<i>ID corrected to <a href="https://ebird.org/species/other">Other Bird</a></i>',
+        other,
+    ]
 
 
 @pytest.mark.parametrize(

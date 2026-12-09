@@ -15,6 +15,7 @@ import requests
 
 from .delivery_store import DB_PATH, enqueue, initialize_schema
 from .photo_store import observe_media
+from .species_corrections import previous_species
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +51,7 @@ def store_alerts(sightings, db_path=DB_PATH, *, destinations=None):
                 initialize_schema(conn)
 
             with conn:
-                new_alerts = _insert_sightings(conn, sightings)
+                new_alerts = _insert_sightings(conn, sightings, track_corrections=bool(destinations))
                 if destinations:
                     observe_media(conn, sightings, time.time())
                     if new_alerts:
@@ -99,8 +100,9 @@ def _create_alerts_table(conn):
     )
 
 
-def _insert_sightings(conn, sightings):
+def _insert_sightings(conn, sightings, *, track_corrections):
     new_alerts = []
+    seen = set()
 
     timestamp = datetime.now().astimezone().replace(microsecond=0).isoformat()
 
@@ -108,6 +110,14 @@ def _insert_sightings(conn, sightings):
         if not sighting.get("subId") or not sighting.get("speciesCode"):
             logger.warning("Skipping sighting with a missing observation key")
             continue
+        correction = False
+        if track_corrections and sighting.get("obsId"):
+            identity = sighting["subId"], sighting["obsId"]
+            if identity in seen:
+                continue
+            seen.add(identity)
+            prior = previous_species(conn, *identity)
+            correction = prior is not None and prior != sighting["speciesCode"]
         cursor = conn.execute(
             """
             INSERT OR IGNORE INTO alerts
@@ -150,6 +160,8 @@ def _insert_sightings(conn, sightings):
             ),
         )
 
-        if cursor.rowcount > 0:
+        if correction:
+            new_alerts.append({**sighting, "idCorrection": True})
+        elif cursor.rowcount > 0:
             new_alerts.append(sighting)
     return new_alerts
