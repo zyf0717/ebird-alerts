@@ -68,3 +68,9 @@ A queued job is tied to its original Telegram chat ID or Discord webhook ID. Res
 Alerts sent after this feature is enabled show the photo marker when the eBird checklist reports a photo for that sighting. If photos are added later, a change from false to true in the five-minute feed’s media flag triggers a checklist lookup. The app checks up to 20 triggered checklists per run and makes up to three attempts per trigger. A photo can be missed if the media flag stays set or the sighting leaves the feed before it changes.
 
 When a photo is confirmed, the app edits the original message to add `:togger:` in Discord or 📷 in Telegram. Discord uses 📷 when the custom emoji is unavailable in configuration. Automatic edits preserve Discord text changed outside the app. Telegram updates are based on the text saved at delivery.
+
+## Species ID corrections
+
+When eBird reports a different species for the same observation ID on a checklist, the app sends a new alert headed with the corrected species and `(ID correction)`. It adds an *ID corrected to* line with the corrected species link to earlier alerts for the sighting. For grouped alerts, the line appears beside the affected observation.
+
+Temporary edit failures retry independently of the new alert. If an earlier message is gone or the destination rejects the edit permanently, the app skips that edit.

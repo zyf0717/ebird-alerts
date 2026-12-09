@@ -53,21 +53,29 @@ def _line(discord, text, visible):
     return Line(text, _length(text if discord else visible))
 
 
+def species_link(name, code, discord):
+    url = f"https://ebird.org/species/{quote(code, safe='')}"
+    if discord:
+        return f"[{_escape_discord(name)}]({url})"
+    return f'<a href="{url}">{escape(name)}</a>'
+
+
 def _title(name, observations, discord, compact=False):
     name = _text(name, compact)
-    code = quote(observations[0]["speciesCode"], safe="")
-    url = f"https://ebird.org/species/{code}"
+    obs = observations[0]
+    suffix = " (ID correction)" if obs.get("idCorrection") else ""
+    label = species_link(name, obs["speciesCode"], discord) + suffix
     if discord:
-        linked_name = f"**[{_escape_discord(name)}]({url})**"
+        linked_name = f"**{label}**"
     else:
-        linked_name = f'<b><a href="{url}">{escape(name)}</a></b>'
+        linked_name = f"<b>{label}</b>"
 
     counts = [obs["howMany"] for obs in observations if obs["howMany"] is not None]
     count = ""
     if counts and max(counts) > 1:
         lo, hi = min(counts), max(counts)
         count = f" ({lo}–{hi})" if lo != hi else f" ({lo})"
-    return _line(discord, f"🐦 {linked_name}{count}", f"🐦 {name}{count}")
+    return _line(discord, f"🐦 {linked_name}{count}", f"🐦 {name}{suffix}{count}")
 
 
 def _location(text, discord):
@@ -142,7 +150,10 @@ def _taxon_groups(species):
     for alert in species:
         grouped = defaultdict(list)
         for obs in alert["observations"]:
-            grouped[obs["speciesCode"]].append(obs)
+            if obs.get("idCorrection"):
+                yield alert["comName"], [obs]
+            else:
+                grouped[obs["speciesCode"]].append(obs)
         for observations in grouped.values():
             yield alert["comName"], observations
 
@@ -209,7 +220,15 @@ def render_message_chunks(species, *, discord=False, media_emoji=CAMERA_EMOJI):
     lines = []
     size = 0
     for name, observations in _taxon_groups(species):
-        for block in _species_blocks(name, observations, discord, media_emoji, limit):
+        blocks = _species_blocks(name, observations, discord, media_emoji, limit)
+        if observations[0].get("idCorrection"):
+            if lines:
+                chunks.append(_message_chunk(lines))
+                lines = []
+                size = 0
+            chunks.extend(_message_chunk(block) for block in blocks)
+            continue
+        for block in blocks:
             block_size = _lines_size(block)
             if lines and size + 2 + block_size > limit:
                 chunks.append(_message_chunk(lines))

@@ -51,7 +51,7 @@ def _media_flag(sighting):
 
 def watch_sightings(db, sightings):
     db.executemany("""
-        INSERT INTO photo_watch (subId, speciesCode, last_media) VALUES (?, ?, ?)
+        INSERT OR IGNORE INTO photo_watch (subId, speciesCode, last_media) VALUES (?, ?, ?)
     """, (
         (row["subId"], row["speciesCode"], _media_flag(row))
         for row in sightings if CHECKLIST_ID.fullmatch(row["subId"])
@@ -139,6 +139,10 @@ def stage_photo_edits(db):
         JOIN delivery_jobs j ON j.id = s.job_id
         WHERE w.found = 1 AND c.message_id IS NOT NULL AND NOT EXISTS (
             SELECT 1 FROM photo_edits e WHERE e.job_id = s.job_id AND e.position = s.position
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM correction_edits e
+            WHERE e.job_id = s.job_id AND e.position = s.position AND e.retry_at IS NOT NULL
         )
         ORDER BY s.job_id, s.position, s.line_index
     """).fetchall()

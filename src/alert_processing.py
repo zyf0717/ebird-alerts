@@ -42,6 +42,7 @@ def consolidate_alerts(alerts):
             "subId": alert["subId"],
             "speciesCode": alert["speciesCode"],
             "obsId": alert.get("obsId"),
+            "idCorrection": bool(alert.get("idCorrection")),
             "userDisplayName": alert.get("userDisplayName") or "Anonymous",
         })
 
