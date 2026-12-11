@@ -49,6 +49,12 @@ def _escape_discord(text):
     return _DISCORD_MARKDOWN.sub(r"\\\1", text)
 
 
+def _discord_link(text, url):
+    # Parentheses are literal inside the square brackets of a link label.
+    label = _escape_discord(text).replace(r"\(", "(").replace(r"\)", ")")
+    return f"[{label}]({url})"
+
+
 def _line(discord, text, visible):
     return Line(text, _length(text if discord else visible))
 
@@ -56,7 +62,7 @@ def _line(discord, text, visible):
 def species_link(name, code, discord):
     url = f"https://ebird.org/species/{quote(code, safe='')}"
     if discord:
-        return f"[{_escape_discord(name)}]({url})"
+        return _discord_link(name, url)
     return f'<a href="{url}">{escape(name)}</a>'
 
 
@@ -104,12 +110,11 @@ def _observation(obs, discord, media_emoji, *, compact=False):
     visible = row_prefix + when
     if checklist_link:
         name = _text(obs["userDisplayName"], compact)
-        label = escape_text(name)
         url = CHECKLIST_BASE_URL + sub_id
         if discord:
-            text += f"{separator}[{label}]({url})"
+            text += separator + _discord_link(name, url)
         else:
-            text += f'{separator}<a href="{url}">{label}</a>'
+            text += f'{separator}<a href="{url}">{escape(name)}</a>'
         visible += separator + name
     suffix = separator + media_emoji
     text, visible = text.rstrip(), visible.rstrip()

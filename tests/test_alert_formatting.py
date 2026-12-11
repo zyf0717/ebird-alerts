@@ -61,6 +61,16 @@ def test_discord_escapes_display_text_and_disables_mentions_and_previews():
     }
 
 
+def test_discord_link_labels_keep_literal_parentheses():
+    name = "Eastern Yellow Wagtail (Green-headed)"
+    obs = sighting(species=name)
+    obs.update(speciesCode="weywag8", userDisplayName="Alice (Birder)")
+    (payload, _), = discord_notifier.render(prepared(obs))
+    title, _, detail = payload["content"].splitlines()
+    assert title == f"🐦 **[{name}](https://ebird.org/species/weywag8)** (2)"
+    assert "[Alice (Birder)](https://ebird.org/checklist/S1)" in detail
+
+
 def test_same_common_name_links_each_taxon_to_its_own_page():
     batch = prepared(sighting(), {**sighting("S2", location="Park"), "speciesCode": "other"})
     (telegram, _), = telegram_notifier.render(batch)
