@@ -164,10 +164,28 @@ def test_telegram_rolls_end_time_forward_and_formats_count_range():
     assert "📷" not in payload["text"]
 
 
+@pytest.mark.parametrize(
+    ("comment", "expected"),
+    [
+        (
+            "在高大的树枝间飞&#xff0c;体型中等&#xff0c;灰色&#xff0c;胸前有松散条纹",
+            "在高大的树枝间飞，体型中等，灰色，胸前有松散条纹",
+        ),
+        ("&#42;bird&#42;&#10;&lt;@123&gt;", r"\*bird\* \<@123\>"),
+        ("&amp;#xff0c;", r"&\#xff0c;"),
+    ],
+    ids=["fullwidth-comma", "markdown-and-newline", "double-encoded"],
+)
+def test_discord_decodes_comment_entities_once_before_formatting(comment, expected):
+    batch = prepared(sighting())
+    batch[0]["observations"][0]["comment"] = comment
+    (payload, _), = discord_notifier.render(batch)
+    assert payload["content"].splitlines()[-1] == f"> *{expected}*"
+
+
 def test_discord_keeps_entire_long_comment_with_observation_context():
     batch = prepared(sighting(), photos=set())
-    source = "a*🐦" * 1000
-    batch[0]["observations"][0]["comment"] = source
+    batch[0]["observations"][0]["comment"] = "a&#42;🐦" * 1000
     emoji = "<:togger:123456789012345678>"
     messages = discord_notifier.render(batch, togger_emoji=emoji)
     assert len(messages) > 1
@@ -182,4 +200,4 @@ def test_discord_keeps_entire_long_comment_with_observation_context():
         assert segment.endswith("*")
         assert not segment[:-1].endswith("\\")
         comment_segments.append(segment[:-1])
-    assert "".join(comment_segments) == source.replace("*", r"\*")
+    assert "".join(comment_segments) == r"a\*🐦" * 1000

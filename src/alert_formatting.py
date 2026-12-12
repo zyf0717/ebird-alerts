@@ -3,7 +3,7 @@
 import re
 from collections import defaultdict
 from datetime import datetime, timedelta
-from html import escape
+from html import escape, unescape
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -167,7 +167,7 @@ def _species_blocks(name, observations, discord, media_emoji, limit):
     location_summary = locations[0] if len(locations) == 1 else "Locations: " + ", ".join(locations)
     details = []
     for obs in observations:
-        comment = _text(obs.get("comment")).strip() if discord else ""
+        comment = _text(unescape(obs.get("comment") or "")).strip() if discord else ""
         lines = [_observation(obs, discord, media_emoji)]
         if comment:
             lines.append(_comment_line(_escape_discord(comment)))
