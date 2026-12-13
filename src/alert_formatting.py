@@ -129,7 +129,7 @@ def _observation(obs, discord, media_emoji, *, compact=False):
 
 def _comment_line(escaped_text, translated):
     if translated:
-        text = f"> **Azure translation** — {escaped_text.strip()}"
+        text = f"> (Azure translation) {escaped_text.strip()}"
     else:
         text = f"> *{escaped_text.strip()}*"
     return Line(text, _length(text))

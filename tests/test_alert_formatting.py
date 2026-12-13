@@ -206,8 +206,8 @@ def test_discord_keeps_entire_long_comment_with_observation_context(translated):
             assert note == "> *小鸟*"
             continue
         if translated:
-            assert note.startswith("> **Azure translation** — ")
-            segment = note.removeprefix("> **Azure translation** — ")
+            assert note.startswith("> (Azure translation) ")
+            segment = note.removeprefix("> (Azure translation) ")
         else:
             assert note.startswith("> *") and note.endswith("*")
             segment = note[3:-1]
