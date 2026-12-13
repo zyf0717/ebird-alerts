@@ -127,27 +127,30 @@ def _observation(obs, discord, media_emoji, *, compact=False):
     return line
 
 
-def _comment_line(escaped_text):
-    text = f"> *{escaped_text.strip()}*"
+def _comment_line(escaped_text, translated):
+    if translated:
+        text = f"> (Azure translation) {escaped_text.strip()}"
+    else:
+        text = f"> *{escaped_text.strip()}*"
     return Line(text, _length(text))
 
 
-def _split_comment(comment, budget):
+def _split_comment(comment, translated, budget):
     """Fit a long note without cutting an escaped character in half."""
     parts = []
-    markup_size = _comment_line("").size
+    markup_size = _comment_line("", translated).size
     size = markup_size
     for character in comment:
         escaped = _escape_discord(character)
         units = _length(escaped)
         if size + units > budget:
-            yield _comment_line("".join(parts))
+            yield _comment_line("".join(parts), translated)
             parts = []
             size = markup_size
         parts.append(escaped)
         size += units
     if parts:
-        yield _comment_line("".join(parts))
+        yield _comment_line("".join(parts), translated)
 
 
 def _taxon_groups(species):
@@ -167,11 +170,14 @@ def _species_blocks(name, observations, discord, media_emoji, limit):
     location_summary = locations[0] if len(locations) == 1 else "Locations: " + ", ".join(locations)
     details = []
     for obs in observations:
-        comment = _text(unescape(obs.get("comment") or "")).strip() if discord else ""
         lines = [_observation(obs, discord, media_emoji)]
-        if comment:
-            lines.append(_comment_line(_escape_discord(comment)))
-        details.append((lines, comment))
+        notes = []
+        if discord and (comment := _text(unescape(obs.get("comment") or "")).strip()):
+            notes.append((comment, False))
+            if obs.get("translation"):
+                notes.append((_text(obs["translation"]), True))
+        lines.extend(_comment_line(_escape_discord(text), translated) for text, translated in notes)
+        details.append((lines, notes))
 
     block = [title, _location(location_summary, discord)]
     for lines, _ in details:
@@ -184,7 +190,7 @@ def _species_blocks(name, observations, discord, media_emoji, limit):
     compact_title = _title(name, observations, discord, compact=True)
     block = [title]
     size = title.size
-    for obs, (lines, comment) in zip(observations, details):
+    for obs, (lines, notes) in zip(observations, details):
         location = _location(_text(obs["locName"]), discord)
         entry = [location, *lines]
         added = _lines_size(entry) + 1
@@ -196,10 +202,11 @@ def _species_blocks(name, observations, discord, media_emoji, limit):
             location = _location(_text(obs["locName"], compact=True), discord)
             detail = _observation(obs, discord, media_emoji, compact=True)
             compact_block = [compact_title, location, detail]
-            if comment:
+            if notes:
                 budget = limit - _lines_size(compact_block) - 1
-                for part in _split_comment(comment, budget):
-                    yield [*compact_block, part]
+                for text, translated in notes:
+                    for part in _split_comment(text, translated, budget):
+                        yield [*compact_block, part]
             else:
                 yield compact_block
         else:

@@ -183,21 +183,34 @@ def test_discord_decodes_comment_entities_once_before_formatting(comment, expect
     assert payload["content"].splitlines()[-1] == f"> *{expected}*"
 
 
-def test_discord_keeps_entire_long_comment_with_observation_context():
+@pytest.mark.parametrize("translated", [False, True])
+def test_discord_keeps_entire_long_comment_with_observation_context(translated):
     batch = prepared(sighting(), photos=set())
-    batch[0]["observations"][0]["comment"] = "a&#42;🐦" * 1000
+    obs = batch[0]["observations"][0]
+    if translated:
+        obs.update(comment="小鸟", translation="a*🐦" * 1000)
+    else:
+        obs["comment"] = "a&#42;🐦" * 1000
     emoji = "<:togger:123456789012345678>"
     messages = discord_notifier.render(batch, togger_emoji=emoji)
     assert len(messages) > 1
     comment_segments = []
-    for payload, slots in messages:
+    for position, (payload, slots) in enumerate(messages):
         content = payload["content"]
         (index, slot), = slots
         assert (slot.sub_id, slot.species_code, slot.suffix) == ("S1", "sthbul1", f" · {emoji}")
         assert content.split("\n")[index].endswith("[Alice](https://ebird.org/checklist/S1)")
         assert len((content + slot.suffix).encode("utf-16-le")) // 2 <= 2000
-        segment = content.split("\n> *", 1)[1]
-        assert segment.endswith("*")
-        assert not segment[:-1].endswith("\\")
-        comment_segments.append(segment[:-1])
+        note = content.split("\n")[index + 1]
+        if translated and position == 0:
+            assert note == "> *小鸟*"
+            continue
+        if translated:
+            assert note.startswith("> (Azure translation) ")
+            segment = note.removeprefix("> (Azure translation) ")
+        else:
+            assert note.startswith("> *") and note.endswith("*")
+            segment = note[3:-1]
+        assert not segment.endswith("\\")
+        comment_segments.append(segment)
     assert "".join(comment_segments) == r"a\*🐦" * 1000
