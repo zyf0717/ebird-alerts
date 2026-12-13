@@ -495,11 +495,11 @@ def test_discord_translates_only_non_latin_phrases_once_across_retries(cron, mon
     notes = [line for line in discord.kwargs["json"]["content"].splitlines() if line.startswith("> ")]
     assert notes == [
         "> *Flying over 红树林*",
-        "> **English translation** — Flying over mangroves",
+        "> **Azure translation** — Flying over mangroves",
         "> *小鸟，灰色*",
-        r"> **English translation** — Small bird, \*grey\*",
+        r"> **Azure translation** — Small bird, \*grey\*",
         "> *Near 红树林 with 小鸟*",
-        "> **English translation** — Near mangroves with a small bird",
+        "> **Azure translation** — Near mangroves with a small bird",
         "> *Seen at café — 湖, 山 12 🐦*",
     ]
 
