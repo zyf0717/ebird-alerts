@@ -21,6 +21,7 @@ from .delivery_store import (
     save_payloads,
     save_prepared,
 )
+from .translation import translate_comments
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,10 @@ def _prepare_chunks(db, job, destination, checklist_api_key):
             batch_observations(db, batch_id), checklist_api_key=checklist_api_key
         )
         save_prepared(db, batch_id, prepared)
+    if job["destination"] == "discord":
+        key = os.getenv("AZURE_TRANSLATOR_KEY", "").strip()
+        if key:
+            translate_comments(prepared, key, os.getenv("AZURE_TRANSLATOR_REGION", "").strip())
     save_payloads(db, job["id"], destination.render(prepared))
 
 

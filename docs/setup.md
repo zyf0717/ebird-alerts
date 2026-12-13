@@ -13,6 +13,8 @@ Copy [`.env.example`](../.env.example) to `.env` for a new install. Set `EBIRD_A
 | `TELEGRAM_CHAT_ID` | ID of the chat or channel that receives alerts. Requires `TELEGRAM_BOT_TOKEN`. |
 | `DISCORD_WEBHOOK_URL` | Full HTTPS URL for the incoming webhook on `discord.com`. |
 | `DISCORD_TOGGER_EMOJI` | Optional custom emoji markup for observations with photos. |
+| `AZURE_TRANSLATOR_KEY` | Optional Azure Translator key for English translations in Discord. |
+| `AZURE_TRANSLATOR_REGION` | Region such as `southeastasia` for regional or multi-service resources. Leave blank for a global single-service resource. |
 
 Keep credentials in local configuration. Git ignores `.env` and `data/`.
 
@@ -29,6 +31,10 @@ In the private server, make the target text channel visible to members and disab
 Discord uses the observer’s eBird display name as the checklist link label. When eBird returns a species note, the full text appears as an italic quote below its observation. Long notes continue in another message with the same checklist link. To use the server’s `:togger:` emoji for observations with photos, set `DISCORD_TOGGER_EMOJI` to `<:togger:EMOJI_ID>` or `<a:togger:EMOJI_ID>` for an animated emoji. Replace `EMOJI_ID` with the actual numeric ID. A blank or malformed value uses 📷. [Discord custom emoji syntax](https://docs.discord.com/developers/reference#message-formatting)
 
 Use the [synthetic smoke test](operations.md#discord-smoke-test) to verify a test-channel webhook separately from the cron job.
+
+### Optional English translations
+
+With `AZURE_TRANSLATOR_KEY` set, Discord alerts keep the original note and append a labelled English translation when available. The bot sends Azure only phrases containing at least two consecutive non-Latin letters. For example, in `Flying over 红树林` it sends only `红树林`. This skips Latin-script languages such as Malay. Leave the key blank to keep all notes out of Azure.
 
 ## Schedule with cron
 

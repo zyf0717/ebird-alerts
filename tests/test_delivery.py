@@ -61,6 +61,8 @@ def cron(tmp_path, monkeypatch):
     monkeypatch.setenv("TELEGRAM_CHAT_ID", TARGETS["telegram"])
     monkeypatch.setenv("DISCORD_WEBHOOK_URL", WEBHOOK)
     monkeypatch.delenv("DISCORD_TOGGER_EMOJI", raising=False)
+    monkeypatch.delenv("AZURE_TRANSLATOR_KEY", raising=False)
+    monkeypatch.delenv("AZURE_TRANSLATOR_REGION", raising=False)
     monkeypatch.setattr(main, "load_dotenv", lambda: None)
     fetch = Mock(return_value=[sighting()])
     monkeypatch.setattr(main, "fetch_notable_sightings", fetch)
@@ -417,6 +419,7 @@ def test_overlapping_cron_run_skips_fetch_and_delivery(cron):
 
 def test_consolidated_comments_attach_to_matching_observations_in_discord(cron, monkeypatch):
     path, fetch, _, post, _ = cron
+    monkeypatch.setenv("AZURE_TRANSLATOR_KEY", "translator-secret")
     fetch.return_value = [
         {**sighting(), "obsId": "O1", "hasComments": False},
         {**sighting("S2"), "obsId": "O2", "hasComments": False},
@@ -455,6 +458,75 @@ def test_consolidated_comments_attach_to_matching_observations_in_discord(cron, 
     second = next(index for index, line in enumerate(lines) if "S2)" in line)
     assert "07:02–" not in lines[second]
     assert lines[second + 1] == "> *Second observation*"
+
+
+def test_discord_translates_only_non_latin_phrases_once_across_retries(cron, monkeypatch):
+    path, fetch, checklists, post, now = cron
+    monkeypatch.setenv("AZURE_TRANSLATOR_KEY", "translator-secret")
+    monkeypatch.setenv("AZURE_TRANSLATOR_REGION", "southeastasia")
+    comments = {
+        "S1": "Flying over 红树&#x6797;",
+        "S2": "小鸟&#xff0c;灰色",
+        "S3": "Near 红树林 with 小鸟",
+        "S4": "Seen at café — 湖, 山 12 🐦",
+    }
+    fetch.return_value = [sighting(sub_id) for sub_id in comments]
+    checklists.return_value = {
+        sub_id: {"obs": [{"speciesCode": "sthbul1", "comments": comment}]}
+        for sub_id, comment in comments.items()
+    }
+    post.side_effect = [
+        confirmed("telegram", 1),
+        response(200, [
+            {"detectedLanguage": {"language": "zh-Hans"}, "translations": [{"to": "en", "text": text}]}
+            for text in ("mangroves", "Small bird,\n*grey*", "a small bird")
+        ]),
+        requests.Timeout(),
+    ]
+    assert main.run(path) == 1
+    telegram, azure, discord = post.call_args_list
+    assert "红树" not in telegram.kwargs["json"]["text"]
+    assert azure.args[0] == "https://api.cognitive.microsofttranslator.com/translate"
+    assert azure.kwargs["headers"] == {
+        "Ocp-Apim-Subscription-Key": "translator-secret",
+        "Ocp-Apim-Subscription-Region": "southeastasia",
+    }
+    assert azure.kwargs["json"] == [{"Text": "红树林"}, {"Text": "小鸟，灰色"}, {"Text": "小鸟"}]
+    notes = [line for line in discord.kwargs["json"]["content"].splitlines() if line.startswith("> ")]
+    assert notes == [
+        "> *Flying over 红树林*",
+        "> **English translation** — Flying over mangroves",
+        "> *小鸟，灰色*",
+        r"> **English translation** — Small bird, \*grey\*",
+        "> *Near 红树林 with 小鸟*",
+        "> **English translation** — Near mangroves with a small bird",
+        "> *Seen at café — 湖, 山 12 🐦*",
+    ]
+
+    now.return_value += 60
+    post.reset_mock(side_effect=True)
+    post.return_value = confirmed("discord", 2)
+    assert main.run(path) == 0
+    post.assert_called_once_with(WEBHOOK, **discord.kwargs)
+
+
+@pytest.mark.parametrize("failure", [
+    requests.Timeout("translator-secret"),
+    response(429, {}),
+    response(200, []),
+    response(200, [{
+        "detectedLanguage": {"language": "en"}, "translations": [{"to": "en", "text": "Bird"}],
+    }]),
+])
+def test_translation_unavailable_delivers_original(cron, monkeypatch, failure, caplog):
+    path, _, checklists, post, _ = cron
+    monkeypatch.setenv("AZURE_TRANSLATOR_KEY", "translator-secret")
+    checklists.return_value = {"S1": {"obs": [{"speciesCode": "sthbul1", "comments": "飞鸟"}]}}
+    post.side_effect = [confirmed("telegram", 1), failure, confirmed("discord", 2)]
+    assert main.run(path) == 0
+    assert "Ocp-Apim-Subscription-Region" not in post.call_args_list[1].kwargs["headers"]
+    assert post.call_args.kwargs["json"]["content"].endswith("> *飞鸟*")
+    assert "translator-secret" not in caplog.text
 
 
 def test_photo_transition_edits_exact_sighting_on_both_destinations(cron, monkeypatch):
